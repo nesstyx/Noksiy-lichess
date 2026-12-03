@@ -32,9 +32,14 @@ on:
       - main
     paths:
       - user_interface.py
+      - engines/noksiy
 
   schedule:
-    - cron: "0 */2 * * *"
+    - cron: "0 */5 * * *"
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
 
 permissions:
   actions: write
@@ -51,10 +56,10 @@ jobs:
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
@@ -69,38 +74,18 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
-      # =========================
-      # STOCKFISH 18 (OFFICIAL)
-      # =========================
-     
-
       - name: Inject Secret Token
         run: sed -i "s/TokenTimeIsBackBuddyss/${{ secrets.LICHESS_KEY }}/g" config.yml
 
-      - name: Install GitHub CLI
-        run: |
-          sudo apt update
-          sudo apt install gh -y
-
       - name: Noksiy permission
         run: chmod +x ./engines/noksiy
-
-      - name: Cancel previous runs
-        run: |
-          CURRENT_RUN_ID=${{ github.run_id }}
-          RUNS=$(gh run list --workflow "Run botli" --status in_progress --json databaseId --jq ".[].databaseId" | grep -v "$CURRENT_RUN_ID" || true)
-          for RUN_ID in $RUNS; do
-            gh run cancel "$RUN_ID"
-          done
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Bot
         run: |
           CMD='python3 -u user_interface.py "tournament kVKuvLSY"'
 
           [ "${{ github.event.inputs.upgrade }}" = "true" ] && CMD="$CMD --upgrade"
-          [ "${{ github.event.inputs.matchmaking }}" = "true" ] && CMD="$CMD matchmaking"
+          [ "${{ github.event.inputs.matchmaking }}" != "false" ] && CMD="$CMD matchmaking"
 
           if [ -n "${{ github.event.inputs.additional_command }}" ]; then
             CMD="$CMD ${{ github.event.inputs.additional_command }}"
@@ -110,13 +95,14 @@ jobs:
           eval "$CMD" &
           BOT_PID=$!
 
-          if [ "${{ github.event.inputs.matchmaking }}" = "true" ] && \
+          if [ "${{ github.event.inputs.matchmaking }}" != "false" ] && \
              [ "${{ github.event.inputs.never_stop }}" != "true" ] && \
              [[ "${{ github.event.inputs.stop_seconds }}" =~ ^[0-9]+$ ]]; then
             sleep "${{ github.event.inputs.stop_seconds }}"
             python3 -u user_interface.py stop
+            wait $BOT_PID
+          else
+            sleep 17500
+            kill -SIGTERM $BOT_PID || true
+            wait $BOT_PID
           fi
-
-          sleep 21000
-          kill -SIGTERM $BOT_PID || true
-          wait $BOT_PID
