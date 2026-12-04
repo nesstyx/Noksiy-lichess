@@ -30,10 +30,9 @@ class Challenge_Validator:
             print(f'Variant "{variant}" is not allowed according to config.')
             return Decline_Reason.VARIANT
 
-        if (len(self.game_manager.tournaments) +
-                len(self.game_manager.tournaments_to_join)) >= self.config.challenge.concurrency:
-            print('Concurrency exhausted due to tournaments.')
-            return Decline_Reason.LATER
+        # No concurrency check here on purpose: incoming challenges (especially
+        # from humans) are always accepted and queued. Game_Manager only limits
+        # games that the bot starts itself (matchmaking / tournaments).
 
         if challenge_event['challenger']['id'] in self.config.whitelist:
             return
