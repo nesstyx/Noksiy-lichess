@@ -13,17 +13,16 @@ on:
         required: true
         type: boolean
         default: true
+      tournament_id:
+        description: "Tournament to join (empty = do not join any)"
+        required: false
+        default: "kVKuvLSY"
       additional_command:
         description: "Optional commands to pass (wrap in quotes)"
         required: false
         default: ""
-      never_stop:
-        description: "Never stop matchmaking unless it stops itself"
-        required: false
-        type: boolean
-        default: true
-      stop_seconds:
-        description: "Seconds to wait before sending stop command (ignored if never_stop ticked)"
+      stop_after_minutes:
+        description: "Run the bot for N minutes, then stop gracefully (empty = run until job timeout)"
         required: false
         default: ""
 
@@ -32,10 +31,12 @@ on:
       - main
     paths:
       - user_interface.py
+      - config.yml
       - engines/noksiy
+      - .github/workflows/botli.yml
 
   schedule:
-    - cron: "0 */5 * * *"
+    - cron: "0 */6 * * *"
 
 concurrency:
   group: ${{ github.workflow }}
@@ -48,11 +49,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 360
 
     env:
       LICHESS_BOT_TOKEN: ${{ secrets.LICHESS_KEY }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout repo
@@ -74,35 +74,101 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
-      - name: Inject Secret Token
-        run: sed -i "s/TokenTimeIsBackBuddyss/${{ secrets.LICHESS_KEY }}/g" config.yml
+      - name: Check token
+        run: |
+          if [ -z "$LICHESS_BOT_TOKEN" ]; then
+            echo "::error::Secret LICHESS_KEY is missing or empty. Add it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
 
       - name: Noksiy permission
         run: chmod +x ./engines/noksiy
 
       - name: Run Bot
         run: |
-          CMD='python3 -u user_interface.py "tournament kVKuvLSY"'
+          CMD='python3 -u user_interface.py'
 
-          [ "${{ github.event.inputs.upgrade }}" = "true" ] && CMD="$CMD --upgrade"
-          [ "${{ github.event.inputs.matchmaking }}" != "false" ] && CMD="$CMD matchmaking"
+          TOURNAMENT_ID="${{ inputs.tournament_id }}"
+          if [ -n "$TOURNAMENT_ID" ]; then
+            CMD="$CMD \"tournament $TOURNAMENT_ID\""
+          fi
 
-          if [ -n "${{ github.event.inputs.additional_command }}" ]; then
-            CMD="$CMD ${{ github.event.inputs.additional_command }}"
+          [ "${{ inputs.upgrade }}" = "true" ] && CMD="$CMD --upgrade"
+          [ "${{ inputs.matchmaking }}" != "false" ] && CMD="$CMD matchmaking"
+
+          ADDITIONAL="${{ inputs.additional_command }}"
+          if [ -n "$ADDITIONAL" ]; then
+            CMD="$CMD $ADDITIONAL"
           fi
 
           echo "Running: $CMD"
-          eval "$CMD" &
-          BOT_PID=$!
 
-          if [ "${{ github.event.inputs.matchmaking }}" != "false" ] && \
-             [ "${{ github.event.inputs.never_stop }}" != "true" ] && \
-             [[ "${{ github.event.inputs.stop_seconds }}" =~ ^[0-9]+$ ]]; then
-            sleep "${{ github.event.inputs.stop_seconds }}"
-            python3 -u user_interface.py stop
-            wait $BOT_PID
-          else
-            sleep 17500
-            kill -SIGTERM $BOT_PID || true
-            wait $BOT_PID
+          # Optional one-shot mode: run for N minutes, stop gracefully, end the job.
+          STOP_MIN="${{ inputs.stop_after_minutes }}"
+          if [ -n "$STOP_MIN" ]; then
+            if ! [[ "$STOP_MIN" =~ ^[0-9]+$ ]]; then
+              echo "::error::stop_after_minutes must be a positive integer, got '$STOP_MIN'."
+              exit 1
+            fi
+            eval "exec $CMD" &
+            BOT_PID=$!
+            sleep $((60 * STOP_MIN))
+            echo "stop_after_minutes reached. Stopping the bot gracefully ..."
+            kill -TERM "$BOT_PID" 2>/dev/null || true
+            wait "$BOT_PID" || true
+            exit 0
           fi
+
+          # On cancellation GitHub sends SIGINT/SIGTERM to this script.
+          # Forward them to the bot so it stops matchmaking and finishes
+          # its games instead of being killed mid-game.
+          CANCELLED=0
+          cleanup() {
+            CANCELLED=1
+            [ -n "${BOT_PID:-}" ] && kill -TERM "$BOT_PID" 2>/dev/null || true
+          }
+          trap cleanup TERM INT
+
+          # Leave a ~20 min safety margin before the 360 min job timeout so the
+          # bot can finish its games and shut down gracefully before the next
+          # scheduled run takes over.
+          END_AT=$((SECONDS + 20400))   # ~340 minutes
+
+          CRASHES=0
+          while [ "$SECONDS" -lt "$END_AT" ] && [ "$CANCELLED" -eq 0 ]; do
+            eval "exec $CMD" &
+            BOT_PID=$!
+            STARTED=$SECONDS
+            STATUS=0
+            wait "$BOT_PID" || STATUS=$?
+
+            [ "$CANCELLED" -eq 1 ] && break
+            [ "$SECONDS" -ge "$END_AT" ] && break
+
+            if [ $((SECONDS - STARTED)) -ge 180 ]; then
+              # The bot ran for a while, so this was a transient error.
+              # Restart it and keep serving challenges.
+              echo "Bot exited (code $STATUS). Restarting in 30 seconds ..."
+              CRASHES=0
+              sleep 30
+            else
+              # Bot died right after startup: token/config problem.
+              # Fail the job after 5 attempts so the failure is visible,
+              # instead of sleeping for hours with a dead bot.
+              CRASHES=$((CRASHES + 1))
+              echo "::warning::Bot exited too fast (code $STATUS), restart attempt $CRASHES/5 ..."
+              if [ "$CRASHES" -ge 5 ]; then
+                echo "::error::The bot keeps crashing right after startup. Check config.yml and the LICHESS_KEY secret."
+                exit 1
+              fi
+              sleep 15
+            fi
+          done
+
+          if [ "$CANCELLED" -eq 0 ] && [ -n "${BOT_PID:-}" ]; then
+            echo "Time window over. Stopping the bot gracefully (it will finish current games) ..."
+            kill -TERM "$BOT_PID" 2>/dev/null || true
+          fi
+
+          [ -n "${BOT_PID:-}" ] && wait "$BOT_PID" 2>/dev/null || true
+          echo "Run finished."
