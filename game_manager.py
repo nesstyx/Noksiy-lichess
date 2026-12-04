@@ -134,12 +134,19 @@ class Game_Manager:
         if tournament_request.id_ in self.tournaments:
             return
 
-        tournament_info = await self.api.get_tournament_info(tournament_request.id_)
-        if not tournament_info:
-            print(f'Tournament "{tournament_request.id_}" not found.')
+        try:
+            tournament_info = await self.api.get_tournament_info(tournament_request.id_)
+            if not tournament_info or 'error' in tournament_info:
+                print(f'Tournament "{tournament_request.id_}" not found.')
+                return
+
+            tournament = Tournament.from_tournament_info(tournament_info)
+        except (KeyError, TypeError, ValueError) as e:
+            # An expired, archived or otherwise unreadable tournament must never
+            # crash the whole bot.
+            print(f'Tournament "{tournament_request.id_}" is not available anymore ({e!r}).')
             return
 
-        tournament = Tournament.from_tournament_info(tournament_info)
         tournament.team = tournament_request.team
         tournament.password = tournament_request.password
 
@@ -226,11 +233,17 @@ class Game_Manager:
             self.reserved_game_spots -= 1
 
         if 'tournamentId' in game_event and game_event['tournamentId'] not in self.tournaments:
-            tournament_info = await self.api.get_tournament_info(game_event['tournamentId'])
-            tournament = Tournament.from_tournament_info(tournament_info)
-            tournament.end_task = asyncio.create_task(self._tournament_end_task(tournament))
-            self.tournaments[tournament.id_] = tournament
-            print(f'External joined tournament "{tournament.name}" detected.')
+            try:
+                tournament_info = await self.api.get_tournament_info(game_event['tournamentId'])
+                tournament = Tournament.from_tournament_info(tournament_info)
+            except (KeyError, TypeError, ValueError):
+                # Never let a broken tournament record prevent the game itself
+                # from being played.
+                print(f'Tournament info for "{game_event["tournamentId"]}" is not available. Playing the game anyway.')
+            else:
+                tournament.end_task = asyncio.create_task(self._tournament_end_task(tournament))
+                self.tournaments[tournament.id_] = tournament
+                print(f'External joined tournament "{tournament.name}" detected.')
 
         game = Game(self.api, self.config, self.username, game_event['id'])
         task = asyncio.create_task(game.run())
@@ -241,9 +254,9 @@ class Game_Manager:
         if not self.open_challenges:
             return
 
-        if self.is_busy:
-            return
-
+        # Incoming challenges (especially from humans) are always accepted,
+        # even when the bot is already playing. Only games the bot starts
+        # itself (matchmaking, tournaments) respect the concurrency limit.
         return self.open_challenges.popleft()
 
     async def _accept_challenge(self, challenge: Challenge) -> None:
@@ -295,10 +308,8 @@ class Game_Manager:
         if not self.started_game_events:
             return
 
-        if len(self.tasks) >= self.config.challenge.concurrency:
-            print('Max number of concurrent games exceeded. Ignoring already started game for now.')
-            return
-
+        # A game that has already started MUST be played: ignoring it here
+        # would leave the bot silent in a live game and lose on time.
         return self.started_game_events.popleft()
 
     def _get_next_tournament_to_join(self) -> Tournament | None:
