@@ -1,16 +1,14 @@
-token: "TokenTimeIsBackBuddyss"  # Lichess OAuth2 Token.
+token: ""  # Leave empty: the real token is provided via the LICHESS_BOT_TOKEN environment variable (set in the workflow from the LICHESS_KEY secret).
 
 engines:
   standard:
     dir: "./engines"
     name: "noksiy"
-    ponder: true
+    ponder: false           # pondering steals CPU from other concurrent games on a 4-core GitHub runner
     silence_stderr: false
     move_overhead_multiplier: 20.0
     uci_options:
-      Threads: 4
-      Hash: 1024
-      Move Overhead: 100
+      Hash: 512             # Noksiy has no Threads option (1 search thread per game); keep the hash small enough for several games at once
     limits:
       # time: 20.0
       # depth: 50
@@ -46,48 +44,22 @@ opening_books:
   enabled: false
   priority: 900
   books:
-#   standard:
-#     selection: weighted_random          # Move selection is one of "weighted_random", "uniform_random" or "best_move".
-#     max_depth: 16                       # Half move max depth. (Comment this line for max depth)
-#     names:                              # List of names of books to use if there is no specific book for the time control, white, black or chess960
-#       - DefaultBook    
     standard_black:
       selection: weighted_random
- 
-    # max depth : 69 
+      # max_depth: 69
       names:
         - Win
     standard_white:
-      selection: weighted_random 
-    # max depth : 69 
+      selection: weighted_random
+      # max_depth: 69
       names:
         - Stay
         - White
         - Black
         - Optimus
-
-    chess960: 
-      selection: best_move 
-      names: 
-        - Chess960
-    chess960_white: 
-      selection: best_move 
-      names: 
-        - Ches
-        - White1
-        - White2
-
-
-    chess960_black: 
-      selection: best_move 
-      names: 
-        - Ches
-        - Black1
-        - Black2
-        
-    humans: 
-      selection: best_move 
-      names: 
+    humans:
+      selection: best_move
+      names:
         - Torma
         - Titans
 
@@ -96,7 +68,7 @@ online_moves:
     enabled: false
     priority: 300
     only_without_book: false
-    use_for_variants: true
+    use_for_variants: false
     min_time: 20
     timeout: 5
     min_games: 10
@@ -123,7 +95,7 @@ online_moves:
     timeout: 5                            # Time the server has to respond.
     selection: "best"                     # Move selection is one of "optimal", "best" or "good".
     max_depth: 30
-    
+
   online_egtb:
     enabled: false
     min_time: 5
@@ -142,27 +114,15 @@ resign:
   consecutive_moves: 6
   against_humans: false
 
-
-
 challenge:
-  enabled: true
-  concurrency: 2
+  concurrency: 8            # room for tournament games + matchmaking + incoming human challenges at the same time
   variants:
-    - standard
-   # - chess960
-    #- kingOfTheHill
-    #- threeCheck
-#    - antichess
- #   - atomic
-  #  - horde
-   # - racingKings
-    #- crazyhouse
+    - standard              # ONLY standard chess: Noksiy does not understand any other variant
   time_controls:
     - bullet
     - blitz
     - rapid
     - classical
-#    - correspondence
   bullet_with_increment_only: false
   bot_modes:
     - rated
@@ -172,133 +132,40 @@ challenge:
     - casual
 
 matchmaking:
-  allow_matchmaking: true
-  challenge_timeout: 5
-  opponent_rating_difference: 2000
-  opponent_allow_tos_violation: false
-  challenge_mode: rated
   timeout: 30
   delay: 30
   selection: weighted_random
   types:
     bullet_0_5:
-      enabled: true
-      tc: "0.5+0"      # 30 Sekunden ohne Inkrement
+      tc: "0.5+0"
       weight: 100
       variant: standard
     bullet_1_0:
-      enable: true
-      tc: "1+0"        # 1 Minute ohne Inkrement
+      tc: "1+0"
       weight: 100
       variant: standard
     blitz_3_0:
-      enabled: true
       tc: "3+0"
       weight: 100
       variant: standard
     blitz_5_0:
-      enabled: true
       tc: "5+0"
       weight: 100
       variant: standard
     rapid_10_0:
-      enabled: true
       tc: "10+0"
       weight: 100
       variant: standard
     classical_30_0:
-      enabled: true
       tc: "30+0"
       weight: 1
       variant: standard
-    bullet_chess960:
-      enabled: true
-      tc: "1+0"
-      weight: 50
-      variant: chess960
-    blitz_chess960:
-      enabled: true
-      tc: "3+0"
-      weight: 100
-      variant: chess960
-    bullet_crazyhouse:
-      enabled: true
-      tc: "1+0"
-      weight: 100
-      variant: crazyhouse
-    blitz_crazyhouse:
-      enabled: true
-      tc: "3+0"
-      weight: 100
-      variant: crazyhouse
-    bullet_threeCheck:
-      enabled: true
-      tc: "1+0"
-      weight: 100
-      variant: threeCheck
-    blitz_threeCheck:
-      enabled: true
-      tc: "3+0"
-      weight: 100
-      variant: threeCheck
-    bullet_kingOfTheHill:
-      enabled: true
-      tc: "1+0"
-      weight: 100
-      variant: kingOfTheHill
-    blitz_kingOfTheHill:
-      enabled: true
-      tc: "3+0"
-      weight: 100
-      variant: kingOfTheHill
-    bullet_atomic:
-      enabled: true
-      tc: "1+0"
-      weight: 100
-      variant: atomic      
-    blitz_atomic:
-      enabled: true
-      tc: "3+0"
-      weight: 100
-      variant: atomic
-    bullet_racingKings:
-      enabled: true
-      tc: "1+0"
-      weight: 100
-      variant: racingKings
-    blitz_racingKings:
-      enabled: true
-      tc: "3+0"
-      weight: 100
-      variant: racingKings
-    bullet_antichess:
-      enabled: true
-      tc: "1+0" 
-      weight: 100
-      variant: antichess 
-    blitz_antichess:
-      enabled: true
-      tc: "3+0" 
-      weight: 100
-      variant: antichess 
-    bullet_horde:
-      enabled: true
-      tc: "1+0" 
-      weight: 100
-      variant: horde
-    blitz_horde:
-      enabled: true
-      tc: "3+0" 
-      weight: 100
-      variant: horde
-
 
 messages:
   greeting: "Hey! I'm {me} - the strongest chess engine ever written 100% using AI. Good luck!"
   goodbye: "Good game!"
   greeting_spectators: "Hey! I'm {me} - the strongest chess engine ever written 100% using AI"
   goodbye_spectators: "Thanks For watching!"
-
 
 books:
   Torma: "./engines/Torma.bin"
@@ -308,9 +175,4 @@ books:
   White: "./engines/white.bin"
   Titans: "./engines/Titans.bin"
   Stay: "./engines/terimakichud.bin"
-  Chess960: "./engines/merged.bin"
-  Ches: "./engines/book.bin"
-  White1: "./engines/lila1.bin"
-  White2: "./engines/lila2.bin"
-  Black1: "./engines/scala1.bin"
   Black2: "./engines/scala2.bin"
