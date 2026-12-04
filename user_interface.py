@@ -43,6 +43,7 @@ EnumT = TypeVar('EnumT', bound=StrEnum)
 
 class User_Interface:
     async def main(self, commands: list[str], config_path: str, allow_upgrade: bool) -> None:
+        self.is_shutting_down = False
         self.config = Config.from_yaml(config_path)
 
         async with API(self.config) as self.api:
@@ -60,7 +61,11 @@ class User_Interface:
             self.event_handler = Event_Handler(self.api, self.config, username, self.game_manager)
             self.event_handler_task = asyncio.create_task(self.event_handler.run())
 
+            # Handle both SIGTERM and SIGINT gracefully: stop matchmaking and
+            # finish running games instead of dying mid-game (matters a lot when
+            # running on GitHub Actions, where a job cancel sends SIGINT).
             signal.signal(signal.SIGTERM, self.signal_handler)
+            signal.signal(signal.SIGINT, self.signal_handler)
 
             for command in commands:
                 await self._handle_command(command.split())
@@ -231,10 +236,13 @@ class User_Interface:
         self.game_manager.start_matchmaking()
 
     async def _quit(self) -> None:
-        self.game_manager.stop()
+        if getattr(self, 'game_manager', None):
+            self.game_manager.stop()
         print('Terminating program ...')
-        self.event_handler_task.cancel()
-        await self.game_manager_task
+        if getattr(self, 'event_handler_task', None):
+            self.event_handler_task.cancel()
+        if getattr(self, 'game_manager_task', None):
+            await self.game_manager_task
 
     def _rechallenge(self) -> None:
         last_challenge_event = self.event_handler.last_challenge_event
@@ -316,6 +324,10 @@ class User_Interface:
         raise ValueError(f'{name} is not a valid {enum_type}')
 
     def signal_handler(self, *_) -> None:
+        if self.is_shutting_down:
+            return
+
+        self.is_shutting_down = True
         asyncio.create_task(self._quit())
 
 
@@ -356,5 +368,7 @@ if __name__ == '__main__':
             
            
      
+          
+    
           
        
